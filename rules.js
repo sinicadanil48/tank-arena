@@ -1,0 +1,436 @@
+/** Offline arcade rules. Units are game-space coordinates and simulation seconds. */
+export const HULLS = [
+  { name: 'Вектор', role: 'Средний', hp: 150, speed: 11.2, turn: 5.7 },
+  { name: 'Искра', role: 'Лёгкий', hp: 115, speed: 14.5, turn: 7.6 },
+  { name: 'Атлас', role: 'Тяжёлый', hp: 210, speed: 8.6, turn: 3.9 },
+]
+export const GUNS = [
+  { name: 'Пульс', role: 'Плазма', hit: 38, delay: 0.64, speed: 40, color: 0x42ebff },
+  { name: 'Дуэт', role: 'Двойной импульс', hit: 17, delay: 0.26, speed: 48, color: 0xffbb39 },
+  { name: 'Нова', role: 'Сверхзаряд', hit: 78, delay: 1.45, speed: 32, color: 0xd98bff },
+]
+export const PAINTS = [
+  { name: 'Бирюза', color: 0x16c9cd, xp: 0 },
+  { name: 'Манго', color: 0xff9635, xp: 0 },
+  { name: 'Ирис', color: 0x9567ff, xp: 0 },
+  { name: 'Коралл', color: 0xfe4265, xp: 200 },
+  { name: 'Лайм', color: 0xb4e62c, xp: 600 },
+  { name: 'Полярный', color: 0xdfecff, xp: 1200 },
+]
+export const RANKS = [
+  ['Новобранец', 0],
+  ['Пилот', 200],
+  ['Ветеран', 600],
+  ['Эксперт', 1200],
+  ['Ас', 2000],
+  ['Мастер', 3200],
+  ['Элита', 5000],
+  ['Легенда', 8000],
+]
+export const rankFor = (xp) => RANKS.reduce((n, [, goal], i) => (xp >= goal ? i : n), 0)
+export const POWERS = [
+  { name: 'Ремонт', icon: 'heal', color: 0x52ee9a, duration: 0, text: 'Восстанавливает 50% брони' },
+  { name: 'Щит', icon: 'shield', color: 0x46c9ff, duration: 5, text: 'Защищает от урона на 5 с' },
+  { name: 'Турбо', icon: 'boost', color: 0xffb345, duration: 6, text: 'Ускоряет корпус на 6 с' },
+  { name: 'Разряд', icon: 'bolt', color: 0xc689ff, duration: 6, text: 'Удваивает темп огня на 6 с' },
+]
+export const LIMIT = 8,
+  DURATION = 150,
+  POINTS = 100,
+  EDGE = 39,
+  RADIUS = 1.43
+export const clamp = (x, l, h) => Math.max(l, Math.min(x, h))
+export const delta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
+export const towards = (a, b, step) => a + clamp(delta(a, b), -step, step)
+export const angle = (a, b) => Math.atan2(b.x - a.x, a.z - b.z)
+export const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+export const BLOCKS = []
+// Offset gates, two split lanes and a broken ring in the middle.
+for (const sign of [-1, 1]) {
+  for (const [x, z, w, d, height] of [
+    [-16, 21, 12, 4, 3.8],
+    [13, 21, 5, 9, 3.0],
+    [-26, 8, 4, 11, 4.2],
+    [24, 14, 7, 4, 2.7],
+    [-7, 6, 5, 5, 3.4],
+    [6, 5, 8, 3, 2.7],
+    [-10, 31, 4, 4, 2.6],
+    [27, 29, 6, 5, 3.1],
+    [17, -3, 4, 7, 3.7],
+  ])
+    BLOCKS.push({ x: sign * x, z: sign * z, w: w / 2, d: d / 2, height })
+}
+export const startPoints = [
+  [0, 31],
+  [0, 13],
+  [-32, -11],
+  [17, -27],
+  [-13, -11],
+  [32, 9],
+  [0, -32],
+  [32, -31],
+  [-30, 29],
+  [33, -8],
+  [-33, 0],
+  [22, 23],
+  [-22, -21],
+]
+const drops = [
+  [1.94, 22, 1],
+  [-1.94, -22, 1],
+  [0, 0, 3],
+  [-15, 12, 2],
+  [15, -12, 2],
+  [32, 20, 0],
+  [-32, -20, 0],
+  [14, 31, 3],
+  [-14, -31, 3],
+  [24, 4, 0],
+  [-24, -4, 0],
+  [-29, 22, 1],
+  [29, -22, 1],
+  [8, -13, 0],
+  [-8, 13, 0],
+]
+
+// Segment vs inflated level geometry. Used by movement planning and the chase camera.
+export function crosses(a, b, o, pad = 0) {
+  const dx = b.x - a.x,
+    dz = b.z - a.z,
+    x = a.x - o.x,
+    z = a.z - o.z
+  const w = o.w + pad,
+    d = o.d + pad
+  if (Math.abs(x) > w && Math.abs(b.x - o.x) > w && x * (b.x - o.x) > 0) return false
+  if (Math.abs(z) > d && Math.abs(b.z - o.z) > d && z * (b.z - o.z) > 0) return false
+  return Math.abs(x * dz - z * dx) <= w * Math.abs(dz) + d * Math.abs(dx)
+}
+function clear(a, b, pad = 0.18) {
+  return !BLOCKS.some((o) => crosses(a, b, o, pad))
+}
+const corners = []
+for (const b of BLOCKS)
+  for (const i of [-1, 1])
+    for (const j of [-1, 1]) {
+      const p = { x: b.x + i * (b.w + 1.86), z: b.z + j * (b.d + 1.86) }
+      if (clear(p, p, RADIUS)) corners.push(p)
+    }
+const links = corners.map((a) =>
+  corners.map((b, i) => [i, clear(a, b, RADIUS) ? dist(a, b) : Infinity]).filter(([, d]) => isFinite(d)),
+)
+function nextCorner(a, b) {
+  if (clear(a, b, RADIUS)) return b
+  // Follow the shortest walk through visible corners. Re-evaluate as rivals move.
+  const costs = corners.map((v) => (clear(a, v, RADIUS - 0.02) ? dist(a, v) : Infinity))
+  const first = corners.slice(),
+    used = []
+  let best = Infinity,
+    point
+  for (let n = 0; n < corners.length; n++) {
+    let i = -1,
+      cost = best
+    for (let k = 0; k < corners.length; k++)
+      if (!used[k] && costs[k] < cost) {
+        i = k
+        cost = costs[k]
+      }
+    if (i === -1) break
+    used[i] = true
+    const total = cost + dist(corners[i], b)
+    if (total < best && clear(corners[i], b, RADIUS - 0.02)) {
+      point = first[i]
+      best = total
+    }
+    for (const [j, d] of links[i])
+      if (cost + d < costs[j]) {
+        costs[j] = cost + d
+        first[j] = first[i]
+      }
+  }
+  return point || b
+}
+
+export function constrain(t) {
+  const edge = EDGE - RADIUS
+  t.x = clamp(t.x, -edge, edge)
+  t.z = clamp(t.z, -edge, edge)
+  for (const o of BLOCKS) {
+    const dx = t.x - clamp(t.x, o.x - o.w, o.x + o.w),
+      dz = t.z - clamp(t.z, o.z - o.d, o.z + o.d)
+    const length = Math.hypot(dx, dz)
+    if (length && length < RADIUS) {
+      t.x += dx * (RADIUS / length - 1)
+      t.z += dz * (RADIUS / length - 1)
+    }
+  }
+}
+function spawn(t, p) {
+  Object.assign(t, {
+    x: p[0],
+    z: p[1],
+    vx: 0,
+    vz: 0,
+    yaw: Math.atan2(-p[0], p[1]),
+    aim: Math.atan2(-p[0], p[1]),
+    hp: HULLS[t.hull].hp,
+    respawn: 0,
+    protection: 2.2,
+    flash: 0,
+    cooldown: 0,
+    recoil: 0,
+    side: 1,
+    active: [0, 0, 0, 0],
+    target: null,
+    waypoint: null,
+    decision: 0,
+    elapsed: 0,
+    tread: 0,
+  })
+}
+export class Match {
+  constructor(profile = {}, random = Math.random) {
+    this.random = random
+    this.time = DURATION
+    this.finished = false
+    this.shots = []
+    this.events = []
+    this.pickups = drops.map(([x, z, type]) => ({ x, z, type, wait: 0 }))
+    const bots = [
+      ['Фантом', 1, 1, 3],
+      ['Кобальт', 2, 2, 2],
+      ['Барс', 0, 0, 1],
+      ['Рокси', 1, 2, 4],
+      ['Вольт', 2, 1, 5],
+    ]
+    this.tanks = [
+      [profile.name || 'Пилот 07', profile.hull || 0, profile.gun || 0, profile.paint || 0],
+      ...bots,
+    ].map(([name, hull, gun, paint], id) => {
+      const t = {
+        id,
+        name,
+        hull,
+        gun,
+        paint,
+        kills: 0,
+        deaths: 0,
+        supply: [1, 1, 1, 1],
+        bias: random() * 6.28,
+      }
+      spawn(t, startPoints[id])
+      return t
+    })
+    this.player = this.tanks[0]
+  }
+  order() {
+    return this.tanks.slice().sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || a.id - b.id)
+  }
+  use(t, i) {
+    if (this.finished || t.respawn || !t.supply[i] || t.active[i] > 0) return false
+    if (i === 0) {
+      const max = HULLS[t.hull].hp
+      if (t.hp >= max) return false
+      t.hp = Math.min(max, t.hp + Math.ceil(max * 0.5))
+    }
+    t.active[i] = POWERS[i].duration
+    t.supply[i]--
+    this.events.push({ kind: 'activate', t, i })
+    return true
+  }
+  rival(t, view, cone) {
+    let best = Infinity,
+      choice = null
+    for (const b of this.tanks) {
+      if (t === b || b.respawn) continue
+      const d = dist(t, b),
+        turn = Math.abs(delta(view, angle(t, b)))
+      if (d > 43 || turn > cone) continue
+      const cost = d + turn * (t.id ? 2 : 23) + (b.protection || b.active[1] ? 9 : 0)
+      if (cost < best && clear(t, b)) {
+        best = cost
+        choice = b
+      }
+    }
+    return choice
+  }
+  bot(t, dt) {
+    if (t.decision <= 0) {
+      t.decision = 0.22 + this.random() * 0.16
+      const near = this.rival(t, t.aim, Math.PI)
+      t.target = near
+      const others = this.tanks.filter((b) => b !== t && !b.respawn)
+      let goal = near || others.sort((a, b) => dist(t, a) - dist(t, b))[0] || { x: 0, z: 0 }
+      const item = this.pickups.find(
+        (p) =>
+          p.wait === 0 &&
+          dist(t, p) < 10 &&
+          t.supply[p.type] < 2 &&
+          (p.type !== 0 || t.hp < HULLS[t.hull].hp * 0.65),
+      )
+      if (item && (!near || dist(t, item) < 5)) goal = item
+      t.waypoint = nextCorner(t, goal)
+      if (t.hp < HULLS[t.hull].hp * 0.34) this.use(t, 0)
+      if (near && t.hp < 65 && this.random() < 0.14) this.use(t, 1)
+      if (near && this.random() < 0.04) this.use(t, 3)
+      if (!near && this.random() < 0.2) this.use(t, 2)
+    }
+    t.decision -= dt
+    const b = t.target,
+      p = t.waypoint || t,
+      d = dist(t, p)
+    let heading = angle(t, p),
+      power = 0.78,
+      fire = false
+    if (b && !b.respawn) {
+      const wobble = Math.sin(t.elapsed * 2.9 + t.bias) * 0.09
+      const a = angle(t, b) + wobble
+      t.aim = towards(t.aim, a, 3.2 * dt)
+      fire = t.elapsed > 1.3 && Math.abs(delta(t.aim, a)) < 0.13 && clear(t, b)
+      if (p === b && d < 15) {
+        heading += (d < 7 ? 2.45 : 1.2) * Math.sign(Math.sin(t.bias + t.elapsed * 0.85))
+        power = 0.5
+      }
+    } else t.aim = towards(t.aim, heading, 2.8 * dt)
+    return { x: Math.sin(heading) * power, z: -Math.cos(heading) * power, fire }
+  }
+  drive(t, input, dt) {
+    const { x = 0, z = 0, fire = false } = input,
+      body = HULLS[t.hull],
+      speed = body.speed * (t.active[2] ? 1.58 : 1)
+    const mag = Math.hypot(x, z)
+    let targetSpeed = 0
+    if (mag > 0.06) {
+      let dir = Math.atan2(x, -z)
+      const reverse = Math.abs(delta(t.yaw, dir)) > 2.22
+      if (reverse) dir += Math.PI
+      t.yaw = towards(t.yaw, dir, body.turn * dt)
+      targetSpeed =
+        Math.min(1, mag) * speed * (reverse ? -0.87 : 1) * Math.max(0, Math.cos(delta(t.yaw, dir)))
+    }
+    const a = 1 - Math.exp(-10 * dt)
+    t.vx += (Math.sin(t.yaw) * targetSpeed - t.vx) * a
+    t.vz += (-Math.cos(t.yaw) * targetSpeed - t.vz) * a
+    const ox = t.x,
+      oz = t.z
+    t.x += t.vx * dt
+    t.z += t.vz * dt
+    constrain(t)
+    t.tread += (t.x - ox) * Math.sin(t.yaw) - (t.z - oz) * Math.cos(t.yaw)
+    for (const p of this.pickups)
+      if (!p.wait && dist(p, t) < 2.05 && t.supply[p.type] < 3) {
+        t.supply[p.type]++
+        p.wait = 11
+        this.events.push({ kind: 'collect', t, i: p.type })
+      }
+    if (fire && !t.cooldown) {
+      const g = GUNS[t.gun]
+      t.cooldown = (g.delay * (t.id ? 1.52 : 1)) / (t.active[3] ? 2 : 1)
+      t.recoil = 1
+      t.side *= -1
+      const offset = t.gun === 1 ? t.side * 0.27 : 0
+      const shot = {
+        owner: t,
+        x: t.x + Math.cos(t.aim) * offset,
+        z: t.z + Math.sin(t.aim) * offset,
+        dx: Math.sin(t.aim),
+        dz: -Math.cos(t.aim),
+        life: 52,
+        travel: 0,
+      }
+      this.shots.push(shot)
+      this.events.push({ kind: 'fire', t, shot })
+    }
+  }
+  advance(s, dt) {
+    const t = s.owner,
+      g = GUNS[t.gun],
+      step = Math.min(g.speed * dt, s.life)
+    s.travel += step
+    s.life -= step
+    const x = s.x + s.dx * step,
+      z = s.z + s.dz * step
+    const block = BLOCKS.find((o) => crosses(s, { x, z }, o, 0.08))
+    s.x = x
+    s.z = z
+    if (block || Math.abs(x) > EDGE || Math.abs(z) > EDGE) {
+      this.events.push({ kind: 'spark', x, z, color: g.color })
+      return false
+    }
+    for (const b of this.tanks) {
+      if (b === t || b.respawn || dist(s, b) > 1.55) continue
+      const immune = b.protection > 0 || b.active[1] > 0
+      if (!immune) {
+        b.hp = Math.max(0, b.hp - g.hit)
+        b.flash = 0.13
+      }
+      this.events.push({ kind: 'hit', x, z, b, t, immune, damage: immune ? 0 : g.hit })
+      if (!b.hp) {
+        b.deaths++
+        b.respawn = 3
+        t.kills++
+        this.events.push({ kind: 'kill', x: b.x, z: b.z, b, t })
+      }
+      return false
+    }
+    return s.life > 0
+  }
+  step(dt, input = {}) {
+    if (this.finished) return
+    this.time = Math.max(0, this.time - dt)
+    for (const p of this.pickups) p.wait = Math.max(0, p.wait - dt)
+    for (const t of this.tanks) {
+      if (t.respawn > 0) {
+        t.respawn -= dt
+        if (t.respawn <= 0) {
+          const safety = ([x, z]) =>
+            Math.min(...this.tanks.filter((b) => b !== t && !b.respawn).map((b) => dist({ x, z }, b)), 38)
+          spawn(t, startPoints.slice().sort((a, b) => safety(b) - safety(a))[0])
+          this.events.push({ kind: 'spawn', t })
+        }
+        continue
+      }
+      t.elapsed += dt
+      for (let i = 0; i < 4; i++) t.active[i] = Math.max(0, t.active[i] - dt)
+      for (const key of ['cooldown', 'protection', 'flash']) t[key] = Math.max(0, t[key] - dt)
+      t.recoil = Math.max(0, t.recoil - dt * 6)
+      if (!t.id) {
+        const { yaw = 0, auto = false, assist = 0.4 } = input
+        const target = this.rival(t, yaw, assist)
+        let aim = yaw
+        if (target) {
+          const drift = Math.min(0.52, dist(t, target) / GUNS[t.gun].speed) * 0.85
+          aim = angle(t, { x: target.x + target.vx * drift, z: target.z + target.vz * drift })
+        }
+        t.target = target
+        t.aim = towards(t.aim, aim, 6.7 * dt)
+        this.drive(
+          t,
+          {
+            ...input,
+            fire: input.fire || (auto && target && !target.protection && Math.abs(delta(t.aim, aim)) < 0.07),
+          },
+          dt,
+        )
+      } else this.drive(t, this.bot(t, dt), dt)
+      for (let j = 0; j < t.id; j++) {
+        const b = this.tanks[j],
+          d = dist(t, b)
+        if (b.respawn || d >= RADIUS * 2) continue
+        const m = (RADIUS * 2 - d) * 0.5
+        const dx = d ? ((t.x - b.x) * m) / d : m,
+          dz = d ? ((t.z - b.z) * m) / d : 0
+        t.x += dx
+        t.z += dz
+        b.x -= dx
+        b.z -= dz
+        constrain(t)
+        constrain(b)
+      }
+    }
+    this.shots = this.shots.filter((s) => this.advance(s, dt))
+    if (!this.time || this.tanks.some((t) => t.kills >= LIMIT)) {
+      this.finished = true
+      this.events.push({ kind: 'end' })
+    }
+  }
+}

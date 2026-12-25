@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#111a33" />
+    <meta
+      name="description"
+      content="Tank Arena — трёхмерная аркада в браузере. Собери танк и сразись с пятью ботами на закате."
+    />
+    <title>Tank Arena — Аркадные бои</title>
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <link
+      rel="preload"
+      href="vendor/russo-one-cyrillic-400-normal.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+  </head>
+  <body>
+    <canvas id="world" aria-label="Трёхмерная сцена"></canvas>
+    <div id="loading" class="cover">
+      <img src="mark.svg" alt="" /><b>TANK <em>ARENA</em></b
+      ><small>Запуск арены…</small>
+    </div>
+    <section id="lobby" class="screen" hidden>
+      <header class="top">
+        <h1 class="logo">
+          <img src="mark.svg" alt="" /><span>TANK <em>ARENA</em></span>
+        </h1>
+        <nav aria-label="Навигация">
+          <button id="garage" class="active" data-icon="garage">Гараж</button>
+          <button id="ranks" data-icon="rank">Ранги</button>
+          <button id="help" data-icon="gamepad">Управление</button>
+        </nav>
+        <div class="top-right">
+          <button id="profile" aria-label="Мой профиль"></button>
+          <button id="sound" class="square" aria-label="Звук"></button>
+        </div>
+      </header>
+      <div id="specs"></div>
+      <div class="spinHint" data-icon="rotate"><span>Вращайте танк</span></div>
+      <div id="dock">
+        <div class="equips">
+          <button id="hull" class="equip"></button>
+          <button id="gun" class="equip"></button>
+          <button id="paint" class="equip"></button>
+        </div>
+        <div class="launch">
+          <div class="mode"><span data-icon="swords">Каждый за себя</span><i></i>5 ботов</div>
+          <button id="play" class="primary">В бой<span data-icon="go"></span></button>
+        </div>
+      </div>
+    </section>
+    <section id="hud" class="screen" hidden>
+      <div class="hudtop">
+        <div class="you">
+          <button id="pause" class="square" data-icon="pause" aria-label="Пауза"></button>
+          <div class="score">
+            <div class="row"><span id="scoreName"></span><strong id="score"></strong></div>
+            <div class="bar"><i id="hp"></i></div>
+            <small id="hpText"></small>
+          </div>
+        </div>
+        <div id="clock"><b id="timer"></b><small id="goal"></small></div>
+        <div id="overview">
+          <canvas id="map" width="216" height="216" aria-label="Мини-карта"></canvas>
+          <div id="feed"></div>
+        </div>
+      </div>
+      <div id="markers"></div>
+      <div id="damage"></div>
+      <div id="hit"></div>
+      <div id="aim"></div>
+      <div id="notice"></div>
+      <div id="respawn" hidden></div>
+      <div id="stick" aria-label="Джойстик движения">
+        <i></i><i></i>
+        <div id="thumb"></div>
+      </div>
+      <div id="powers"></div>
+      <div id="fireGroup">
+        <button id="auto" aria-label="Автоогонь"></button>
+        <button id="fire" aria-label="Огонь" data-icon="fire"></button>
+      </div>
+      <div id="hints">
+        <span class="desktop">WASD · движение　 Зажмите ПКМ для обзора　 ЛКМ · огонь　 F · авто</span
+        ><span class="mobile">Джойстик слева · ведите справа для обзора</span>
+      </div>
+    </section>
+    <div id="modal" hidden>
+      <section role="dialog" aria-modal="true" aria-labelledby="modalHeading" class="panel"></section>
+    </div>
+    <div id="rotate" class="cover">
+      <img src="mark.svg" alt="" />
+      <b>TANK <em>ARENA</em></b>
+      <svg
+        viewBox="0 0 96 96"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="4"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <rect x="14" y="31" width="68" height="36" rx="6" transform="rotate(-32 48 48)" />
+        <path d="M66 33l6 10M13 44q0-24 23-30l-6-5m6 5-4 8M84 52q0 24-23 30l6 5m-6-5 4-8" />
+      </svg>
+      <h2>Поверните устройство</h2>
+      <p>
+        Игра работает горизонтально.<br />Если экран не поворачивается,<br />отключите блокировку ориентации.
+      </p>
+    </div>
+    <noscript>Чтобы запустить игру, включите JavaScript.</noscript>
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
