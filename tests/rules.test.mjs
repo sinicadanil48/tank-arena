@@ -5,6 +5,8 @@ import {
   BLOCKS,
   RADIUS,
   HULLS,
+  heightAt,
+  LANES,
   GUNS,
   EDGE,
   startPoints,
@@ -137,4 +139,146 @@ test('timer produces final sorted scores, reset is clean', () => {
   assert.equal(next.time, DURATION)
   assert.equal(next.player.kills, 0)
   assert.ok(!next.finished)
+})
+
+test('completed rounds rotate bot loadouts while keeping the player build', () => {
+  const rounds = [0, 1, 2, 3].map((matches) => game({ matches, hull: 2, gun: 1 }).tanks)
+  for (const [player, ...bots] of rounds) {
+    assert.equal(player.hull, 2)
+    assert.equal(player.gun, 1)
+    assert.equal(new Set(bots.map((t) => t.hull)).size, 3)
+    assert.equal(new Set(bots.map((t) => t.gun)).size, 3)
+  }
+  for (let id = 1; id < 6; id++) {
+    const builds = rounds.map((r) => [r[id].hull, r[id].gun].join('/'))
+    assert.equal(new Set(builds).size, 3)
+    assert.equal(builds[0], builds[3])
+  }
+})
+test('independent tracks go forward, reverse, pivot and stop at contact', () => {
+  const m = duel(),
+    t = m.player
+  run(m, 0.4, { z: -1 })
+  assert.ok(t.left > 2 && Math.abs(t.left - t.right) < 0.001)
+  const before = t.left
+  run(m, 0.6, { z: 1 })
+  assert.ok(t.left < before)
+  run(m, 0.8)
+  const delta = [t.left, t.right]
+  m.step(1 / 60, { x: 1 })
+  assert.ok(t.left > delta[0] && t.right < delta[1])
+  Object.assign(t, { x: 13, z: 25.5 + RADIUS, yaw: 0, vx: 0, vz: 0 })
+  const frozen = t.left
+  run(m, 1, { z: -1 })
+  assert.ok(Math.abs(t.left - frozen) < 0.001)
+})
+test('distinct passive skills for the three chassis', () => {
+  const m = duel(),
+    p = m.player
+  p.hp = 100
+  run(m, 4.9)
+  assert.equal(p.hp, 100)
+  run(m, 1.2)
+  assert.ok(p.hp >= 105)
+  const spark = duel({ hull: 1 }),
+    pickup = spark.pickups[0]
+  Object.assign(spark.player, { x: pickup.x, z: pickup.z })
+  spark.step(1 / 60)
+  assert.equal(spark.player.boost, 2)
+  run(spark, 2.1)
+  assert.equal(spark.player.boost, 0)
+  const heavy = duel({ hull: 2 }),
+    h = heavy.player
+  h.protection = 0
+  heavy.hit(heavy.tanks[1], h, 38, h.x, h.z)
+  assert.equal(h.hp, 202)
+  assert.equal(h.barrier, 0)
+  heavy.hit(heavy.tanks[1], h, 38, h.x, h.z)
+  assert.equal(h.hp, 164)
+})
+test('pulse echo, paired bursts from opposite sides and nova wave', () => {
+  const p = duel()
+  run(p, 1.4, { fire: true })
+  assert.deepEqual(
+    p.events.filter((e) => e.kind === 'fire').map((e) => e.shot.echo),
+    [false, false, true],
+  )
+  const d = duel({ gun: 1 })
+  d.step(1 / 60, { fire: true })
+  run(d, 0.18)
+  assert.equal(d.shots.length, 2)
+  assert.ok(d.shots[0].x < 0 && d.shots[1].x > 0)
+  const m = game({ gun: 2 })
+  m.tanks.length = 3
+  m.bot = () => ({})
+  const [, a, b] = m.tanks
+  Object.assign(b, { x: 3, z: 13, protection: 0 })
+  a.protection = 0
+  m.step(1 / 60, { fire: true })
+  run(m, 0.65)
+  assert.equal(a.hp, HULLS[a.hull].hp - 78)
+  const waveHit = m.events.find((e) => e.kind === 'hit' && e.b === b)
+  assert.equal(waveHit.damage + waveHit.absorbed, 32)
+  assert.equal(b.hp, HULLS[b.hull].hp - 2)
+  assert.equal(b.barrier, 0)
+  assert.ok(m.events.some((e) => e.kind === 'wave'))
+})
+test('auto waits through shields and cover, releases focus and respects manual fire', () => {
+  const m = duel(),
+    [p, b] = m.tanks
+  b.protection = 0
+  b.active[1] = 5
+  run(m, 0.3, { auto: true })
+  assert.equal(m.shots.length, 0)
+  assert.equal(p.focus, 'shield')
+  b.active[1] = 0
+  m.step(1 / 60, { auto: true })
+  assert.equal(m.shots.length, 1)
+  assert.equal(p.target, b)
+  Object.assign(p, { x: 13, z: 31 })
+  Object.assign(b, { x: 13, z: 11 })
+  run(m, 1, { auto: true })
+  assert.equal(p.target, null)
+  assert.equal(p.focus, 'search')
+  assert.equal(m.events.filter((e) => e.kind === 'fire').length, 1)
+  m.step(1 / 60, { auto: false, fire: true })
+  assert.equal(p.focus, 'manual')
+  assert.equal(m.events.filter((e) => e.kind === 'fire').length, 2)
+})
+test('auto retains a visible rival without rapid switching, then skips an immune rival', () => {
+  const m = game(),
+    [p, a, b] = m.tanks
+  m.tanks.length = 3
+  m.bot = () => ({})
+  Object.assign(a, { x: -2, z: 12, protection: 0 })
+  Object.assign(b, { x: 2, z: 12, protection: 0 })
+  m.step(1 / 60, { auto: true })
+  assert.equal(p.target, a)
+  b.z += 1
+  m.step(1 / 60, { auto: true })
+  assert.equal(p.target, a)
+  a.active[1] = 5
+  m.step(1 / 60, { auto: true })
+  assert.equal(p.target, b)
+})
+test('all four speed strips and ramps remain traversable at turbo speed', () => {
+  assert.ok(heightAt(0, 0) > 1.9)
+  assert.equal(heightAt(0, 31), 0)
+  for (const lane of LANES) {
+    const m = duel(),
+      t = m.player
+    Object.assign(t, { x: lane.x, z: Math.sign(lane.z) * 28, yaw: lane.z > 0 ? 0 : Math.PI })
+    m.use(t, 2)
+    let last = heightAt(t.x, t.z),
+      peak = 0
+    for (let i = 0; i < 165; i++) {
+      m.step(1 / 60, { z: -Math.sign(lane.z) })
+      const h = heightAt(t.x, t.z)
+      assert.ok(Math.abs(last - h) < 0.13)
+      peak = Math.max(h, peak)
+      last = h
+    }
+    assert.ok(peak > 2.6 && Math.sign(t.z) !== Math.sign(lane.z))
+    assert.equal(m.events.filter((e) => e.kind === 'lane').length, 1)
+  }
 })

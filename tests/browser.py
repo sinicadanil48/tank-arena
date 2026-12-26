@@ -69,7 +69,36 @@ def observe(page):
 
 def desktop(browser):
     p = open_game(browser, False)
+    p.evaluate("""async () => {
+      const {View}=await import('./view.js')
+      const show=View.prototype.show
+      View.prototype.show=function(dt){window.preview=this;return show.call(this,dt)}
+    }""")
+    p.click("#bench")
+    p.wait_for_function("window.preview?.benchTravel>0")
+    # Compare WebGL frames at fixed camera and clock. Only the treads and wheels move.
+    diff=p.evaluate("""() => {
+      const gl=preview.renderer.getContext(),w=gl.drawingBufferWidth,h=gl.drawingBufferHeight
+      function pixels(dt){
+        preview.show(dt)
+        const out=new Uint8Array(w*h*4)
+        gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,out)
+        return out
+      }
+      const a=pixels(0),b=pixels(0),c=pixels(.12)
+      let still=0,animated=0
+      for(let i=0;i<a.length;i+=4){
+        if(Math.abs(a[i]-b[i])>8)still++
+        if(Math.abs(a[i]-c[i])>8)animated++
+      }
+      return [still,animated]
+    }""")
+    assert diff[0]==0 and diff[1]>200, diff
+    print('PASS fixed-camera WebGL tread animation',diff,flush=True)
+    p.click("#bench")
     p.click("#hull")
+    capture(p,"hull-comparison")
+    assert p.locator(".compare").count()==3
     p.click('[data-index="2"]')
     p.click("#gun")
     p.click('[data-index="1"]')
@@ -93,6 +122,7 @@ def desktop(browser):
     assert p.locator("#auto").get_attribute("aria-pressed") == "false"
     p.keyboard.down("w")
     p.wait_for_function("round.player.z<29")
+    assert p.evaluate("round.player.left>0 && round.player.right>0")
     p.keyboard.up("w")
     p.keyboard.press("3")
     p.wait_for_function("round.player.active[2]>0")
@@ -132,8 +162,11 @@ def desktop(browser):
     assert xp == p.evaluate("round.player.kills*100")
     assert p.evaluate(PROFILE+".matches") == 1
     capture(p,"results")
+    last_build = p.evaluate("[round.tanks[1].hull,round.tanks[1].gun]")
     p.click("#restart")
     p.wait_for_function("!round.finished && round.time>140 && round.player.kills===0")
+    assert p.evaluate("[round.tanks[1].hull,round.tanks[1].gun]") != last_build
+    assert p.evaluate("[round.player.hull,round.player.gun]") == [2,1]
     p.click("#pause")
     p.click("#exit")
     p.wait_for_selector("#lobby")
@@ -157,6 +190,9 @@ def mobile(browser):
     capture(p,"help")
     p.tap("#close")
     p.tap("#gun")
+    assert p.locator(".choice.compare").count()==3
+    assert p.evaluate("document.querySelector('.panel').scrollHeight<=document.querySelector('.panel').clientHeight+1")
+    capture(p,"turrets")
     p.tap('[data-index="1"]')
     assert p.evaluate(PROFILE+".gun") == 1
     p.tap("#gun")
@@ -167,8 +203,18 @@ def mobile(browser):
     for s in ("#stick","#auto","#fire","#pause","#map",".power:first-child",".power:last-child"):
         box(p, s)
     capture(p,"mobile-arena")
+    assert p.locator("#auto").get_attribute("aria-pressed")=="true"
+    p.wait_for_function("round.player.focus==='shield' && round.player.cooldown===0")
+    p.wait_for_function("round.player.cooldown>0 && document.querySelector('#auto small').textContent==='Цель'")
     p.tap("#auto")
+    p.wait_for_function("document.querySelector('#auto small').textContent==='Выкл'")
     assert not p.evaluate(PROFILE+".auto")
+    p.wait_for_function("round.player.cooldown===0")
+    p.tap("#auto")
+    p.wait_for_function("round.player.cooldown>0 && round.player.target!==null")
+    p.tap("#auto")
+    p.wait_for_function("round.player.cooldown===0 && round.player.focus==='manual'")
+    print("PASS touch auto waits for shield, fires, stops and resumes on toggle",flush=True)
     cdp = p.context.new_cdp_session(p)
     def touch(kind, *points):
         cdp.send("Input.dispatchTouchEvent",{"type":kind,"touchPoints":[

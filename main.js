@@ -3,6 +3,8 @@ import { powerShapes } from './world.js'
 import {
   Match,
   HULLS,
+  LANES,
+  heightAt,
   LIMIT,
   DURATION,
   POINTS,
@@ -165,7 +167,7 @@ function notice(text, seconds = 1.65) {
 }
 function setAuto() {
   $('auto').setAttribute('aria-pressed', String(profile.auto))
-  $('auto').innerHTML = 'Авто<i></i>'
+  $('auto').querySelector('small').textContent = profile.auto ? 'Вкл' : 'Выкл'
 }
 function auto() {
   if (!playing()) return
@@ -191,7 +193,7 @@ function react(e) {
   view.effect(e)
   if (kind === 'hit') {
     if (!t.id) {
-      $('hit').textContent = immune ? 'Щит' : '−' + e.damage
+      $('hit').textContent = immune ? 'Щит' : e.absorbed && !e.damage ? 'Барьер' : '−' + e.damage
       flash('hit')
       sound(524, 300, 0.08, 0.04, 'triangle')
     }
@@ -201,8 +203,15 @@ function react(e) {
     }
   }
   if (kind === 'fire') {
-    if (!t.id) sound(208, 38, 0.22, 0.11, 'triangle')
-    else if (dist(t, match.player) < 19) sound(103, 46, 0.18, 0.018, 'triangle')
+    if (!t.id) {
+      if (t.gun === 2) sound(156, 25, 0.39, 0.16, 'triangle')
+      else if (t.gun === 1) sound(t.side < 0 ? 365 : 305, 70, 0.135, 0.073, 'triangle')
+      else sound(e.shot.echo ? 370 : 218, 38, 0.22, 0.11, 'triangle')
+    } else if (dist(t, match.player) < 19) sound(103, 46, 0.18, 0.018, 'triangle')
+  }
+  if (kind === 'lane' && !t.id) {
+    notice('Полоса разгона', 1.16)
+    sound(190, 713, 0.35)
   }
   if (kind === 'spawn' && !t.id) {
     input.yaw = t.yaw
@@ -267,6 +276,15 @@ function minimap() {
   map.setTransform(1, 0, 0, 1, 0, 0)
   map.clearRect(0, 0, 216, 216)
   map.setTransform(scale, 0, 0, scale, 108, 108)
+  map.fillStyle = '#1c4967'
+  for (const s of [-1, 1]) map.fillRect(s * 32 - 4, -22, 8, 44)
+  map.fillStyle = '#46ecff'
+  for (const lane of LANES) map.fillRect(lane.x - 3, lane.z - 1, 6, 2)
+  map.strokeStyle = '#58bac7'
+  map.lineWidth = 1
+  map.beginPath()
+  map.arc(0, 0, 6.3, 0, Math.PI * 2)
+  map.stroke()
   map.fillStyle = '#7486aa'
   for (const b of BLOCKS) map.fillRect(b.x - b.w, b.z - b.d, b.w * 2, b.d * 2)
   for (const item of match.pickups) {
@@ -298,7 +316,10 @@ function minimap() {
   map.fill()
 }
 function hud() {
-  minimap()
+  if (!view.lastMap || view.t - view.lastMap >= 0.067) {
+    minimap()
+    view.lastMap = view.t
+  }
   const p = match.player,
     max = HULLS[p.hull].hp
   $('score').textContent = p.kills * POINTS + ' XP'
@@ -312,7 +333,7 @@ function hud() {
   if (view.t >= noticeUntil) $('notice').textContent = ''
   for (const t of match.tanks.slice(1)) {
     const el = $('markers').children[t.id - 1],
-      loc = view.project(t.x, 2.95, t.z)
+      loc = view.project(t.x, 2.95 + heightAt(t.x, t.z), t.z)
     el.hidden = !!(t.respawn || !loc || loc.y < 48 || BLOCKS.some((o) => crosses(p, t, o)))
     if (!el.hidden) {
       el.style.left = loc.x + 'px'
@@ -322,12 +343,35 @@ function hud() {
       health.style.background = t.protection || t.active[1] ? '#54e6ff' : ''
     }
   }
+  const ability = p.barrier
+    ? 'Энергоблок +' + p.barrier
+    : p.boost > 0
+      ? 'Разгон · ' + Math.ceil(p.boost) + 'с'
+      : p.quiet > 5 && !p.hull && p.hp < max
+        ? 'Восстановление +5/с'
+        : ''
+  $('ability').hidden = !ability || !!p.respawn
+  $('ability').textContent = ability
   const target = p.target && !p.target.respawn ? p.target : null
-  const point = target
-    ? view.project(target.x, 1.52, target.z)
-    : view.project(p.x + Math.sin(p.aim) * 20, 1.65, p.z - Math.cos(p.aim) * 20)
+  const x = target?.x ?? p.x + Math.sin(p.aim) * 20,
+    z = target?.z ?? p.z - Math.cos(p.aim) * 20
+  const point = view.project(x, heightAt(x, z) + 1.63, z)
+  const state = profile.auto ? p.focus : 'manual'
   $('aim').hidden = !!p.respawn || !point
   $('aim').classList.toggle('target', !!target)
+  $('aim').dataset.state = state
+  $('aim').style.setProperty('--reload', (1 - p.cooldown / (p.reload || 1)) * 360 + 'deg')
+  const status = {
+    manual: 'Выкл',
+    shield: 'Щит',
+    search: 'Поиск',
+    follow: 'Поворот',
+    locked: 'Цель',
+    reload: 'Цель',
+  }
+  const label = $('auto').querySelector('small')
+  if (label.textContent !== status[state]) label.textContent = status[state]
+  $('auto').dataset.state = state
   if (point)
     for (const id of ['aim', 'hit']) {
       $(id).style.left = point.x + 'px'
@@ -345,7 +389,16 @@ function tick(now) {
   requestAnimationFrame(tick)
   if (document.hidden || portrait.matches || blocked()) return
   const elapsed = last ? (now - last) * 0.001 : step
-  const cap = phase === 'garage' ? 24 : touch ? 30 : 60
+  const cap =
+    phase === 'garage'
+      ? view.bench || input.swipe || Math.abs(view.spin) > 0.08 || view.t - view.changeTime < 0.55
+        ? 30
+        : touch
+          ? 15
+          : 20
+      : touch
+        ? 30
+        : 60
   if (last && elapsed < 1 / cap - 0.001) return
   last = now
   const dt = Math.min(0.12, elapsed)
@@ -389,6 +442,11 @@ function init() {
   input = new Input(view, { playing, blocked, escape, auto, use })
   setupGarage({ change: garage, close, play: start, toggleSound })
   $('pause').onclick = pause
+  $('bench').onclick = () => {
+    view.bench = !view.bench
+    $('bench').setAttribute('aria-pressed', String(view.bench))
+    $('bench').querySelector('span').textContent = view.bench ? 'Остановить' : 'Проверить ход'
+  }
   // Secondary touches may never generate a click while the joystick is held.
   function immediate(el, action) {
     el.onpointerdown = (e) => {

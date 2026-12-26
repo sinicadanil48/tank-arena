@@ -126,11 +126,12 @@ export class Input {
       this.yaw += turn * dt * 2.7
       this.manual = 1.6
     }
-    // Soft camera follow stops instantly on a swipe or deliberate steering.
-    if (profile.auto && !this.manual && !match.player.respawn) {
-      const still = Math.hypot(dx, dz) < 0.12
-      const next = match.rival(match.player, this.yaw, still ? Math.PI : 0.46)
-      if (next) this.yaw = towards(this.yaw, angle(match.player, next), dt * (still ? 1.95 : 0.65))
+    // The movement frame stays fixed under the joystick. Only idle players
+    // get camera follow, and a manual look overrides that immediately.
+    const still = Math.hypot(dx, dz) < 0.12
+    if (profile.auto && still && !this.manual && !match.player.respawn && !this.swipe) {
+      const next = match.rival(match.player, this.yaw, Math.PI, true)
+      if (next) this.yaw = towards(this.yaw, angle(match.player, next), dt * 2.35)
     }
     const cos = Math.cos(this.yaw),
       sin = Math.sin(this.yaw)
@@ -140,7 +141,7 @@ export class Input {
       yaw: this.yaw,
       fire: !!(this.tap || this.swipe?.shooting || this.trigger || held('Space')),
       auto: profile.auto,
-      assist: profile.auto ? 0.55 : 0.18,
+      assist: Math.min(this.manual ? 0.34 : 0.73, Math.atan((0.56 * innerWidth) / innerHeight) - 0.04),
     }
     this.tap = false
     return input

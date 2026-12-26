@@ -1,13 +1,73 @@
 /** Offline arcade rules. Units are game-space coordinates and simulation seconds. */
 export const HULLS = [
-  { name: 'Вектор', role: 'Средний', hp: 150, speed: 11.2, turn: 5.7 },
-  { name: 'Искра', role: 'Лёгкий', hp: 115, speed: 14.5, turn: 7.6 },
-  { name: 'Атлас', role: 'Тяжёлый', hp: 210, speed: 8.6, turn: 3.9 },
+  {
+    name: 'Вектор',
+    role: 'Средний',
+    hp: 150,
+    speed: 11.2,
+    turn: 5.7,
+    accel: 10,
+    width: 1.24,
+    perk: 'Регенерация',
+    info: 'После 5 с без урона восстанавливает 5 брони в секунду.',
+    accent: 0x67edff,
+  },
+  {
+    name: 'Искра',
+    role: 'Лёгкий',
+    hp: 115,
+    speed: 14.5,
+    turn: 7.6,
+    accel: 15,
+    width: 1.03,
+    perk: 'Рывок',
+    info: 'Каждый подобранный бонус даёт +30% скорости на 2 с.',
+    accent: 0xcaff4e,
+  },
+  {
+    name: 'Атлас',
+    role: 'Тяжёлый',
+    hp: 210,
+    speed: 8.6,
+    turn: 3.9,
+    accel: 6,
+    width: 1.42,
+    perk: 'Энергоблок',
+    info: 'После каждого возрождения поглощает первые 30 урона.',
+    accent: 0xffad42,
+  },
 ]
 export const GUNS = [
-  { name: 'Пульс', role: 'Плазма', hit: 38, delay: 0.64, speed: 40, color: 0x42ebff },
-  { name: 'Дуэт', role: 'Двойной импульс', hit: 17, delay: 0.26, speed: 48, color: 0xffbb39 },
-  { name: 'Нова', role: 'Сверхзаряд', hit: 78, delay: 1.45, speed: 32, color: 0xd98bff },
+  {
+    name: 'Пульс',
+    role: 'Плазма',
+    hit: 38,
+    delay: 0.64,
+    speed: 42,
+    color: 0x42ebff,
+    perk: 'Эхо',
+    info: 'Каждый третий импульс усилен до 54 урона.',
+  },
+  {
+    name: 'Дуэт',
+    role: 'Двойной импульс',
+    hit: 17,
+    delay: 0.55,
+    speed: 51,
+    color: 0xffb533,
+    perk: 'Двойка',
+    info: 'Два быстрых импульса за одно нажатие. По 17 урона каждый.',
+  },
+  {
+    name: 'Нова',
+    role: 'Сверхзаряд',
+    hit: 78,
+    delay: 1.48,
+    speed: 35,
+    color: 0xdb76ff,
+    perk: 'Волна',
+    info: 'При попадании наносит ещё 32 урона соседним соперникам.',
+  },
 ]
 export const PAINTS = [
   { name: 'Бирюза', color: 0x16c9cd, xp: 0 },
@@ -44,6 +104,20 @@ export const delta = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a))
 export const towards = (a, b, step) => a + clamp(delta(a, b), -step, step)
 export const angle = (a, b) => Math.atan2(b.x - a.x, a.z - b.z)
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+// The deck, both banked side lanes and their ramps form a continuous surface.
+// All arcade actors and effects sample the same field. There are no drop edges.
+function ramp(a, b, n) {
+  const u = clamp((n - a) / (b - a), 0, 1)
+  return u * u * (3 - 2 * u)
+}
+export function heightAt(x, z) {
+  const a = Math.abs(x),
+    b = Math.abs(z)
+  const deck = 1.95 * ramp(17, 6, a) * ramp(19, 6, b)
+  const lanes = 2.7 * ramp(22, 31, a) * ramp(25, 10, b)
+  return deck + lanes
+}
+export const LANES = [-32, 32].flatMap((x) => [-17, 17].map((z) => ({ x, z })))
 export const BLOCKS = []
 // Offset gates, two split lanes and a broken ring in the middle.
 for (const sign of [-1, 1]) {
@@ -185,6 +259,19 @@ function spawn(t, p) {
     decision: 0,
     elapsed: 0,
     tread: 0,
+    left: 0,
+    right: 0,
+    drift: 0,
+    moving: 0,
+    boost: 0,
+    laneCooldown: 0,
+    barrier: t.hull === 2 ? 30 : 0,
+    quiet: 0,
+    repair: 0,
+    charge: 0,
+    followUp: 0,
+    reload: 0,
+    focus: 'search',
   })
 }
 export class Match {
@@ -195,6 +282,8 @@ export class Match {
     this.shots = []
     this.events = []
     this.pickups = drops.map(([x, z, type]) => ({ x, z, type, wait: 0 }))
+    // Every completed round changes the bots' builds, keeping all three classes in play.
+    const rotation = (profile.matches || 0) % 3
     const bots = [
       ['Фантом', 1, 1, 3],
       ['Кобальт', 2, 2, 2],
@@ -209,8 +298,8 @@ export class Match {
       const t = {
         id,
         name,
-        hull,
-        gun,
+        hull: id ? (hull + rotation * 2) % HULLS.length : hull,
+        gun: id ? (gun + rotation) % GUNS.length : gun,
         paint,
         kills: 0,
         deaths: 0,
@@ -237,21 +326,42 @@ export class Match {
     this.events.push({ kind: 'activate', t, i })
     return true
   }
-  rival(t, view, cone) {
+  rival(t, view, cone, retain = false) {
     let best = Infinity,
       choice = null
     for (const b of this.tanks) {
       if (t === b || b.respawn) continue
       const d = dist(t, b),
         turn = Math.abs(delta(view, angle(t, b)))
-      if (d > 43 || turn > cone) continue
-      const cost = d + turn * (t.id ? 2 : 23) + (b.protection || b.active[1] ? 9 : 0)
+      const same = retain && b === t.target
+      if (d > 43 || turn > cone + (same ? 0.09 : 0)) continue
+      const cost = d + turn * (t.id ? 2 : 25) + (b.protection || b.active[1] ? 170 : 0) - (same ? 8 : 0)
       if (cost < best && clear(t, b)) {
         best = cost
         choice = b
       }
     }
     return choice
+  }
+  playerControls(t, input, dt) {
+    const { yaw = 0, auto = false, fire = false, assist = 0.65 } = input
+    const target = auto ? this.rival(t, yaw, assist, true) : null
+    t.target = target
+    let aim = yaw,
+      ready = false
+    t.focus = auto ? 'search' : 'manual'
+    if (target) {
+      const drift = Math.min(0.48, dist(t, target) / GUNS[t.gun].speed) * 0.8
+      const ghost = { x: target.x + target.vx * drift, z: target.z + target.vz * drift }
+      aim = angle(t, clear(t, ghost) ? ghost : target)
+      t.focus = target.protection || target.active[1] ? 'shield' : 'follow'
+    }
+    t.aim = towards(t.aim, aim, dt * 8)
+    if (t.focus === 'follow' && Math.abs(delta(t.aim, aim)) < 0.06) {
+      ready = true
+      t.focus = t.cooldown ? 'reload' : 'locked'
+    }
+    return { ...input, fire: fire || ready, automated: !fire && ready }
   }
   bot(t, dt) {
     if (t.decision <= 0) {
@@ -285,18 +395,20 @@ export class Match {
       const wobble = Math.sin(t.elapsed * 2.9 + t.bias) * 0.09
       const a = angle(t, b) + wobble
       t.aim = towards(t.aim, a, 3.2 * dt)
-      fire = t.elapsed > 1.3 && Math.abs(delta(t.aim, a)) < 0.13 && clear(t, b)
+      fire =
+        t.elapsed > 1.3 && !b.protection && !b.active[1] && Math.abs(delta(t.aim, a)) < 0.12 && clear(t, b)
       if (p === b && d < 15) {
         heading += (d < 7 ? 2.45 : 1.2) * Math.sign(Math.sin(t.bias + t.elapsed * 0.85))
         power = 0.5
       }
     } else t.aim = towards(t.aim, heading, 2.8 * dt)
-    return { x: Math.sin(heading) * power, z: -Math.cos(heading) * power, fire }
+    return { x: Math.sin(heading) * power, z: -Math.cos(heading) * power, fire, automated: true }
   }
   drive(t, input, dt) {
     const { x = 0, z = 0, fire = false } = input,
       body = HULLS[t.hull],
-      speed = body.speed * (t.active[2] ? 1.58 : 1)
+      speed = body.speed * (t.active[2] ? 1.58 : t.boost ? 1.3 : 1)
+    const oldYaw = t.yaw
     const mag = Math.hypot(x, z)
     let targetSpeed = 0
     if (mag > 0.06) {
@@ -307,7 +419,7 @@ export class Match {
       targetSpeed =
         Math.min(1, mag) * speed * (reverse ? -0.87 : 1) * Math.max(0, Math.cos(delta(t.yaw, dir)))
     }
-    const a = 1 - Math.exp(-10 * dt)
+    const a = 1 - Math.exp(-body.accel * dt)
     t.vx += (Math.sin(t.yaw) * targetSpeed - t.vx) * a
     t.vz += (-Math.cos(t.yaw) * targetSpeed - t.vz) * a
     const ox = t.x,
@@ -315,31 +427,86 @@ export class Match {
     t.x += t.vx * dt
     t.z += t.vz * dt
     constrain(t)
-    t.tread += (t.x - ox) * Math.sin(t.yaw) - (t.z - oz) * Math.cos(t.yaw)
+    // Use actual displacement after wall contact. Positive yaw turns right.
+    const spin = delta(oldYaw, t.yaw),
+      mid = oldYaw + spin * 0.5
+    const travel = (t.x - ox) * Math.sin(mid) - (t.z - oz) * Math.cos(mid)
+    const rise = heightAt(t.x, t.z) - heightAt(ox, oz)
+    const stride = Math.sign(travel) * Math.hypot(travel, rise)
+    t.tread += stride
+    t.left += stride + body.width * spin
+    t.right += stride - body.width * spin
+    t.drift += (spin / dt - t.drift) * 0.16
+    t.moving = stride / dt
+    if (!t.laneCooldown && LANES.some((p) => Math.abs(t.x - p.x) < 3.1 && Math.abs(t.z - p.z) < 1.35)) {
+      t.laneCooldown = 5
+      t.boost = Math.max(t.boost, 1.9)
+      this.events.push({ kind: 'lane', t })
+    }
     for (const p of this.pickups)
       if (!p.wait && dist(p, t) < 2.05 && t.supply[p.type] < 3) {
         t.supply[p.type]++
+        if (t.hull === 1) t.boost = 2
         p.wait = 11
         this.events.push({ kind: 'collect', t, i: p.type })
       }
+    if (t.followUp > 0) {
+      t.followUp = Math.max(0, t.followUp - dt)
+      if (!t.followUp) {
+        const b = t.target
+        if (
+          !t.pairedAuto ||
+          (b && !b.respawn && !b.protection && !b.active[1] && clear(t, b) && input.automated)
+        )
+          this.launch(t, 1)
+      }
+    }
     if (fire && !t.cooldown) {
       const g = GUNS[t.gun]
-      t.cooldown = (g.delay * (t.id ? 1.52 : 1)) / (t.active[3] ? 2 : 1)
-      t.recoil = 1
-      t.side *= -1
-      const offset = t.gun === 1 ? t.side * 0.27 : 0
-      const shot = {
-        owner: t,
-        x: t.x + Math.cos(t.aim) * offset,
-        z: t.z + Math.sin(t.aim) * offset,
-        dx: Math.sin(t.aim),
-        dz: -Math.cos(t.aim),
-        life: 52,
-        travel: 0,
+      t.cooldown = t.reload = (g.delay * (t.id ? 1.48 : 1)) / (t.active[3] ? 2 : 1)
+      if (t.gun === 1) {
+        t.followUp = 0.1
+        t.pairedAuto = !!input.automated
       }
-      this.shots.push(shot)
-      this.events.push({ kind: 'fire', t, shot })
+      this.launch(t, t.gun === 1 ? -1 : 0)
     }
+  }
+  launch(t, side) {
+    t.recoil = 1
+    t.side = side
+    if (t.gun === 0) t.charge = (t.charge + 1) % 3
+    const offset = side * 0.55
+    const shot = {
+      owner: t,
+      x: t.x + Math.cos(t.aim) * offset,
+      z: t.z + Math.sin(t.aim) * offset,
+      dx: Math.sin(t.aim),
+      dz: -Math.cos(t.aim),
+      life: 52,
+      travel: 0,
+      echo: t.gun === 0 && !t.charge,
+    }
+    this.shots.push(shot)
+    this.events.push({ kind: 'fire', t, shot })
+  }
+  hit(t, b, damage, x, z) {
+    const immune = !!(b.protection || b.active[1])
+    let absorbed = 0
+    if (!immune) {
+      absorbed = Math.min(b.barrier, damage)
+      b.barrier -= absorbed
+      b.hp = Math.max(0, b.hp - damage + absorbed)
+      b.quiet = b.repair = 0
+      b.flash = 0.13
+    }
+    this.events.push({ kind: 'hit', x, z, b, t, immune, absorbed, damage: immune ? 0 : damage - absorbed })
+    if (!b.hp) {
+      b.deaths++
+      b.respawn = 3
+      t.kills++
+      this.events.push({ kind: 'kill', x: b.x, z: b.z, b, t })
+    }
+    return !immune
   }
   advance(s, dt) {
     const t = s.owner,
@@ -358,17 +525,14 @@ export class Match {
     }
     for (const b of this.tanks) {
       if (b === t || b.respawn || dist(s, b) > 1.55) continue
-      const immune = b.protection > 0 || b.active[1] > 0
-      if (!immune) {
-        b.hp = Math.max(0, b.hp - g.hit)
-        b.flash = 0.13
-      }
-      this.events.push({ kind: 'hit', x, z, b, t, immune, damage: immune ? 0 : g.hit })
-      if (!b.hp) {
-        b.deaths++
-        b.respawn = 3
-        t.kills++
-        this.events.push({ kind: 'kill', x: b.x, z: b.z, b, t })
+      const landed = this.hit(t, b, g.hit + (s.echo ? 16 : 0), x, z)
+      if (t.gun === 2 && landed) {
+        this.events.push({ kind: 'wave', x: b.x, z: b.z })
+        for (const other of this.tanks) {
+          if (other === b || other === t || other.respawn || dist(other, b) > 5.5 || !clear(b, other))
+            continue
+          this.hit(t, other, 32, other.x, other.z)
+        }
       }
       return false
     }
@@ -391,27 +555,18 @@ export class Match {
       }
       t.elapsed += dt
       for (let i = 0; i < 4; i++) t.active[i] = Math.max(0, t.active[i] - dt)
-      for (const key of ['cooldown', 'protection', 'flash']) t[key] = Math.max(0, t[key] - dt)
-      t.recoil = Math.max(0, t.recoil - dt * 6)
-      if (!t.id) {
-        const { yaw = 0, auto = false, assist = 0.4 } = input
-        const target = this.rival(t, yaw, assist)
-        let aim = yaw
-        if (target) {
-          const drift = Math.min(0.52, dist(t, target) / GUNS[t.gun].speed) * 0.85
-          aim = angle(t, { x: target.x + target.vx * drift, z: target.z + target.vz * drift })
+      t.quiet += dt
+      if (t.hull === 0 && t.quiet > 5 && t.hp < HULLS[t.hull].hp) {
+        t.repair += dt * 5
+        if (t.repair >= 1) {
+          t.hp++
+          t.repair--
         }
-        t.target = target
-        t.aim = towards(t.aim, aim, 6.7 * dt)
-        this.drive(
-          t,
-          {
-            ...input,
-            fire: input.fire || (auto && target && !target.protection && Math.abs(delta(t.aim, aim)) < 0.07),
-          },
-          dt,
-        )
-      } else this.drive(t, this.bot(t, dt), dt)
+      }
+      for (const key of ['cooldown', 'protection', 'flash', 'boost', 'laneCooldown'])
+        t[key] = Math.max(0, t[key] - dt)
+      t.recoil = Math.max(0, t.recoil - dt * 6)
+      this.drive(t, t.id ? this.bot(t, dt) : this.playerControls(t, input, dt), dt)
       for (let j = 0; j < t.id; j++) {
         const b = this.tanks[j],
           d = dist(t, b)

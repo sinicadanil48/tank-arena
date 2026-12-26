@@ -74,13 +74,14 @@ export function save() {
 const equipment = { hull: [HULLS, 'Корпус'], gun: [GUNS, 'Башня'], paint: [PAINTS, 'Окраска'] }
 function art(part, i) {
   const color = hex(PAINTS[part === 'paint' ? i : profile.paint].color)
+  const count = [5, 4, 6][i] || 5
   const wheels = Array.from(
-    { length: 5 },
+    { length: count },
     (_, k) =>
       '<circle cx="' +
-      (18 + k * 12) +
+      (15 + (k * 52) / (count - 1)) +
       '" cy="36" r="5" fill="#8099b4"/><circle cx="' +
-      (18 + k * 12) +
+      (15 + (k * 52) / (count - 1)) +
       '" cy="36" r="2.5" fill="#263e5e"/>',
   ).join('')
   let path
@@ -93,6 +94,7 @@ function art(part, i) {
       <path d="M2 23H81L76 29H4Z" fill="#0c2644" opacity=".48"/>
       <path d="M11 20H30L26 25H7ZM35 20H54L50 25H31Z" fill="#f2ffff" opacity=".76"/>
       <path d="M64 19H74L78 24H64Z" fill="#ffb452"/>
+    ${i === 1 ? '<path fill="#c8ff53" d="M60 15 81 2 74 21Z"/>' : i === 2 ? '<path fill="#1b2d42" d="M2 20H79V32H4Z"/><path fill="#ffac35" d="M12 22H18L15 30H9ZM22 22H28L25 30H19ZM32 22H38L35 30H29Z"/>' : ''}
     </g>`
   else if (part === 'gun')
     path = `
@@ -111,6 +113,10 @@ function art(part, i) {
       <path d="M42 28 68 15V40L42 53Z" fill="#081930" opacity=".4"/>
       <path d="M42 2 68 15 42 28 16 15Z" fill="white" opacity=".39"/>
       <path d="M30 7 56 21V34L50 37V24L24 10Z" fill="white" opacity=".8"/>`
+  if (part === 'gun' && i === 2)
+    path = `<path fill="${color}" d="M8 39V23L17 13H37L52 24V40Z"/><path fill="#233856" d="M12 31H48V44H12ZM39 21 72 11 76 29 42 35Z"/><path fill="#cf7aff" d="M8 22H46V27H8ZM49 19 56 17 60 32 53 34ZM61 15 67 13 71 29 65 31Z"/><circle cx="26" cy="12" r="7" fill="#ffb5ff"/><circle cx="76" cy="19" r="6" fill="#eb87ff"/>`
+  if (part === 'gun' && i === 1)
+    path = `<path fill="#a3b7d4" d="M22 17 71 3 73 11 22 25ZM29 32 79 18 81 26 29 41Z"/><path fill="#ffb245" d="M59 5 69 2 72 12 62 15ZM66 21 76 18 79 28 69 31Z"/><path fill="${color}" d="M4 22 15 10H33L37 29H4ZM15 37 27 21H45L51 43H15Z"/><path fill="#193653" d="M15 36H49L52 45H15Z"/><circle fill="#ffbb49" cx="27" cy="30" r="4"/>`
   return '<span class="iconTray"><svg aria-hidden="true" viewBox="0 0 84 54">' + path + '</svg></span>'
 }
 export function refresh() {
@@ -121,10 +127,22 @@ export function refresh() {
   }
   const h = HULLS[profile.hull],
     g = GUNS[profile.gun]
+  $('perks').innerHTML = [h, g]
+    .map(
+      (item) =>
+        '<div><small>' +
+        item.name +
+        '</small><b style="color:' +
+        hex(item.color || item.accent) +
+        '">' +
+        item.perk +
+        '</b></div>',
+    )
+    .join('')
   $('specs').innerHTML = [
     ['shield', 'Броня', h.hp, 210],
     ['go', 'Скорость', h.speed, 14.5],
-    ['bolt', 'Урон', g.hit, 78],
+    ['bolt', 'Урон', g.hit * (profile.gun === 1 ? 2 : 1), 78],
   ]
     .map(
       ([svg, title, value, max]) =>
@@ -189,6 +207,82 @@ export function dialog(title, subtitle, content, close = true) {
 }
 function choices(part, change) {
   const [items, title] = equipment[part]
+  if (part !== 'paint') {
+    const selected = items[profile[part]]
+    const options = items
+      .map((item, i) => {
+        const rows =
+          part === 'hull'
+            ? [
+                ['Броня', 'hp', 210],
+                ['Скорость', 'speed', 14.5],
+                ['Поворот', 'turn', 7.6],
+              ]
+            : [
+                ['Урон', 'hit', 78],
+                ['Интервал', 'delay', 1.48],
+                ['Скорость', 'speed', 51],
+              ]
+        const compare = rows
+          .map(([name, key, max]) => {
+            const value = (o) => o[key] * (key === 'hit' && o === GUNS[1] ? 2 : 1)
+            const diff = (value(item) - value(selected)) * (key === 'delay' ? -1 : 1)
+            const label = key === 'hit' && i === 1 ? '2 × 17' : item[key] + (key === 'delay' ? ' с' : '')
+            return (
+              '<span class="measure"><span class="row">' +
+              name +
+              '<strong class="' +
+              (diff === 0 ? '' : diff > 0 ? 'better' : 'lower') +
+              '">' +
+              (diff === 0 ? '' : diff > 0 ? '▲ ' : '▼ ') +
+              label +
+              '</strong></span>' +
+              bar((value(item) / max) * 100) +
+              '</span>'
+            )
+          })
+          .join('')
+        const current = item === selected
+        return (
+          '<button data-index="' +
+          i +
+          '" class="choice compare ' +
+          (current ? 'selected' : '') +
+          '" aria-pressed="' +
+          current +
+          '" style="--accent:' +
+          hex(item.color || item.accent) +
+          '">' +
+          '<span class="optionHead">' +
+          art(part, i) +
+          '<span><b>' +
+          item.name +
+          '</b><small>' +
+          item.role +
+          '</small></span></span>' +
+          compare +
+          '<span class="perk">' +
+          item.perk +
+          '</span><span class="detail">' +
+          item.info +
+          '</span>' +
+          '<span class="install">' +
+          (current ? icon('check') + ' Установлено' : 'Установить') +
+          '</span></button>'
+        )
+      })
+      .join('')
+    dialog(title, 'Сравнение с текущей сборкой', '<div class="choices">' + options + '</div>')
+    panel.querySelectorAll('.choice').forEach(
+      (button) =>
+        (button.onclick = () => {
+          profile[part] = Number(button.dataset.index)
+          save()
+          change()
+        }),
+    )
+    return
+  }
   dialog(
     title,
     'Оснащение',
@@ -197,20 +291,6 @@ function choices(part, change) {
         .map((item, i) => {
           const selected = i === profile[part],
             locked = item.xp > profile.xp
-          const values =
-            part === 'hull'
-              ? [
-                  ['Броня', item.hp],
-                  ['Скорость', item.speed],
-                  ['Поворот', item.turn],
-                ]
-              : part === 'gun'
-                ? [
-                    ['Урон', item.hit],
-                    ['Интервал', item.delay + ' с'],
-                    ['Импульс', item.speed],
-                  ]
-                : []
           return (
             '<button class="choice ' +
             part +
@@ -230,9 +310,6 @@ function choices(part, change) {
             '<small>' +
             (item.role || (locked ? 'От ' + item.xp + ' XP' : selected ? 'Выбрано' : 'Доступно')) +
             '</small>' +
-            values
-              .map(([label, value]) => '<span class="row">' + label + '<strong>' + value + '</strong></span>')
-              .join('') +
             '</button>'
           )
         })
@@ -335,7 +412,7 @@ export function setupGarage({ change, close, play, toggleSound }) {
         '<div class="controls">' +
         rows.map(([key, desc]) => '<div class="row"><b>' + key + '</b>' + desc + '</div>').join('') +
         '</div>' +
-        '<p>Автоогонь срабатывает, когда соперник перед вами. Подбирайте значки на арене и нажимайте на запасённые бонусы.</p>' +
+        '<p>Автоогонь выбирает видимого соперника и ждёт, пока спадёт щит. Жёлтое кольцо показывает цель. Стрелки на боковых склонах дают разгон.</p>' +
         '<div class="guide">' +
         POWERS.map(
           (p) =>

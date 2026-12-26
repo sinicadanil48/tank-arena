@@ -1,6 +1,6 @@
 import * as T from './vendor/three.js'
 import { Batch, TAU } from './mesh.js'
-import { BLOCKS, EDGE, POWERS } from './rules.js'
+import { BLOCKS, EDGE, POWERS, heightAt, LANES } from './rules.js'
 
 function rng(seed) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -270,6 +270,171 @@ function garage() {
   g.add(b.mesh())
   return g
 }
+function circuitPaint(c, w) {
+  // Draw the markings once into the landscape UVs. No per-line meshes.
+  c.fillStyle = '#394866'
+  c.fillRect(0, 0, w, w)
+  c.save()
+  c.scale(w / 84, w / 84)
+  c.translate(42, 42)
+  const random = rng(836)
+  function road(x, y, a, b, color, width, dashes = []) {
+    c.strokeStyle = color
+    c.lineWidth = width
+    c.setLineDash(dashes)
+    c.beginPath()
+    c.moveTo(x, y)
+    c.lineTo(a, b)
+    c.stroke()
+  }
+  function circle(r, color, width, dashes = []) {
+    c.setLineDash(dashes)
+    c.lineWidth = width
+    c.strokeStyle = color
+    c.beginPath()
+    c.arc(0, 0, r, 0, TAU)
+    c.stroke()
+  }
+  for (const s of [-1, 1]) {
+    c.fillStyle = '#566788'
+    c.fillRect(s * 32 - 5, -26, 10, 52)
+    c.fillStyle = '#32435f'
+    c.fillRect(s * 32 - 4.4, -26, 8.8, 52)
+    for (const k of [-1, 1]) road(s * 32 + k * 4.7, -26, s * 32 + k * 4.7, 26, '#ffb356', 0.19)
+    road(-38, s * 26, 38, s * 26, '#949dbd', 0.19, [2, 0.7])
+    road(s * 5, 11, s * 5, 35, '#b4c5cc', 0.12, [2.7, 0.22])
+    road(s * 5, -11, s * 5, -35, '#b4c5cc', 0.12, [2.7, 0.22])
+    c.fillStyle = '#49617b'
+    c.fillRect(-4.9, s === 1 ? 10 : -34, 9.8, 24)
+    for (let i = -1; i <= 1; i += 2) {
+      road(5 * s, 11 * i, 5 * s, 19 * i, '#76f6f3', 0.28)
+      road(5.4 * s, 11 * i, 5.4 * s, 19 * i, '#203958', 0.16)
+    }
+  }
+  circle(8.15, '#6d7897', 5.1)
+  circle(8.15, '#344761', 4.36)
+  circle(8.15, '#9fadc1', 0.17, [1.1, 1.23])
+  circle(5.7, '#51f6ff', 0.19)
+  circle(3.95, '#ffe087', 0.36, [1.24, 0.31])
+  for (let i = -39; i <= 39; i += 3) {
+    for (let j = -39; j <= 39; j += 3) {
+      c.fillStyle = random() < 0.5 ? '#1c34502e' : '#d5ddeb0b'
+      c.fillRect(i, j, 3, 3)
+      c.fillStyle = '#1627435c'
+      c.fillRect(i, j, 3, 0.061)
+      c.fillRect(i, j, 0.061, 3)
+      c.fillStyle = '#c2dbea57'
+      c.fillRect(i - 0.15, j, 0.34, 0.056)
+      c.fillRect(i, j - 0.15, 0.056, 0.34)
+    }
+  }
+  for (const o of BLOCKS) {
+    const x = o.x - o.w,
+      z = o.z - o.d
+    c.fillStyle = '#1c2b4885'
+    c.fillRect(x, z - 1, o.w * 2 + 1.27, o.d * 2 + 1)
+    c.fillStyle = '#1625439c'
+    c.fillRect(x - 0.53, z - 0.53, o.w * 2 + 1.06, o.d * 2 + 1.06)
+    c.setLineDash([0.59, 0.31])
+    c.strokeStyle = '#839dbe'
+    c.lineWidth = 0.094
+    c.strokeRect(x - 0.69, z - 0.69, o.w * 2 + 1.38, o.d * 2 + 1.38)
+  }
+  for (const p of LANES) {
+    c.save()
+    c.translate(p.x, p.z)
+    if (p.z < 0) c.rotate(Math.PI)
+    c.fillStyle = '#0f3753'
+    c.fillRect(-3, -2.75, 6, 5.5)
+    for (let i = 0; i < 3; i++) {
+      const y = 1.76 - i * 1.54
+      polygon(
+        c,
+        ['#3982b9', '#35dfe8', '#c7fffc'][i],
+        [-2.5, y],
+        [0, y - 1.21],
+        [2.5, y],
+        [2.5, y + 0.69],
+        [0, y - 0.52],
+        [-2.5, y + 0.69],
+      )
+    }
+    c.restore()
+  }
+  for (let i = 0; i < 4; i++) {
+    c.rotate(Math.PI / 2)
+    road(-38, 37.7, 38, 37.7, '#eea54c', 0.32, [1.8, 0.46])
+    c.fillStyle = '#bbd9e894'
+    c.font = '900 2.7px sans-serif'
+    c.textAlign = 'center'
+    c.fillText('0' + (i + 1), 0, 36.5)
+  }
+  c.restore()
+}
+function ground() {
+  const map = texture(2048, 2048, circuitPaint)
+  map.anisotropy = 4
+  const g = new T.PlaneGeometry(84, 84, 84, 84).rotateX(-Math.PI / 2)
+  const v = g.attributes.position,
+    col = []
+  for (let i = 0; i < v.count; i++) {
+    const x = v.getX(i),
+      z = v.getZ(i),
+      y = heightAt(x, z)
+    v.setY(i, y - 0.017)
+    const side = (heightAt(x + 1, z) - heightAt(x - 1, z)) * 0.25
+    const lift = 0.93 + side + y * 0.11
+    col.push(lift, lift + 0.025, lift + 0.045)
+  }
+  g.setAttribute('color', new T.Float32BufferAttribute(col, 3))
+  return new T.Mesh(g, new T.MeshBasicMaterial({ map, vertexColors: true }))
+}
+function orbitalGate() {
+  const center = new T.Group(),
+    core = new Batch()
+  core.add(new T.IcosahedronGeometry(1.04, 0), 0x3cbed2, 1)
+  core.cyl(0, 0, 0, 1.05, 0.12, 0xafffff, 'y', 12, 2)
+  for (const s of [-1, 1]) {
+    core.cyl(0, s * 0.87, 0, 0.47, 0.14, ink, 'y', 10)
+    core.cyl(0, s * 1.055, 0, 0.18, 0.3, light, 'y', 10, 2)
+  }
+  center.add(core.mesh())
+  for (let i = 0; i < 2; i++) {
+    const b = new Batch(),
+      r = 1.98 + i * 0.52,
+      k = i ? 5 : 3
+    for (let j = 0; j < k; j++) {
+      b.ring(r - 0.12, r + 0.16, 0, ink, (j * TAU) / k, TAU / k - 0.15, 1)
+      b.ring(r - 0.06, r + 0.09, 0.01, i ? 0xffb551 : light, (j * TAU) / k, TAU / k - 0.2)
+      const a = (j * TAU) / k
+      b.box(Math.cos(a) * r, 0.05, -Math.sin(a) * r, 0.29, 0.29, 0.29, i ? light : amber, 2)
+    }
+    const m = b.mesh()
+    m.material.side = T.DoubleSide
+    m.rotation.x = i ? 0.55 : 1.2
+    center.add(m)
+  }
+  return center
+}
+function laneGates(b) {
+  for (const s of [-1, 1]) {
+    const x = s * 32,
+      z = -s * 6,
+      y = heightAt(x, z)
+    // Outside the driveable strip or anchored to existing cover.
+    for (const side of [-1, 1]) {
+      const col = s === 1 ? 0xff9956 : 0x54e5ff
+      const px = x + side * (s === side ? 7.55 : 6.6)
+      b.box(px, y + 3, z, 0.82, 8.8, 0.84, ink)
+      b.box(px - side * 0.46, y + 4.5, z, 0.13, 5.3, 0.86, col, 2)
+      b.box(px - side * 1.2, y + 7.44, z, 0.86, 3.95, 0.99, frame, 1, side * 0.92)
+      b.box(px - side * 1.17, y + 7.19, z, 0.21, 3.69, 1.08, col, 2, side * 0.92)
+    }
+    b.box(x, y + 8.44, z, 9.34, 0.71, 0.88, ink)
+    b.box(x, y + 8.38, z, 6.91, 0.24, 0.93, light, 2)
+    for (let j = -1; j < 2; j++) b.box(x + j * 0.85, y + 8.9, z, 0.52, 0.47, 0.69, amber, 2)
+  }
+}
 function mapBlock(o, i) {
   const b = new Batch(),
     w = o.w * 2,
@@ -315,8 +480,26 @@ function mapBlock(o, i) {
       b.box((o.w + 0.071) * s, h * 0.45, k * 0.35, 0.044, h * 0.19, 0.155, ink, 0, 0, 0.35)
     }
   }
+  let rise = 0
+  for (const x of [-o.w, 0, o.w])
+    for (const z of [-o.d, 0, o.d]) rise = Math.max(rise, heightAt(o.x + x, o.z + z))
+  if (rise > 0.01) b.box(0, -rise / 2, 0, w, rise + 0.08, d, ink)
+  // Alternate low energy depots and taller vent stacks.
+  if (i % 3 === 1) {
+    for (let k = -1; k <= 1; k++) {
+      const x = w > d ? k * 1.55 : 0,
+        z = d >= w ? k * 1.55 : 0
+      b.cyl(x, h + 0.26, z, 0.79, 0.44, slate, 'y', 8)
+      b.cyl(x, h + 0.51, z, 0.71, 0.09, accent, 'y', 8, 2)
+      b.cyl(x, h + 0.62, z, 0.62, 0.14, ink, 'y', 8)
+    }
+  } else if (i % 3 === 0) {
+    b.box(0, h + 0.24, 0, w * 0.73, 0.43, d * 0.71, slate)
+    b.box(0, h + 0.47, 0, w * 0.72, 0.11, d * 0.7, frame)
+    b.box(0, h + 0.54, 0, w * 0.51, 0.04, 0.21, accent, 2)
+  }
   const mesh = b.mesh()
-  mesh.position.set(o.x, 0, o.z)
+  mesh.position.set(o.x, rise, o.z)
   return mesh
 }
 function arena() {
@@ -324,7 +507,9 @@ function arena() {
     b = new Batch(),
     walls = [],
     edges = []
-  g.add(makeFloor(84, 4))
+  const orbital = orbitalGate()
+  g.add(ground(), orbital)
+  laneGates(b)
   for (let i = 0; i < 4; i++) {
     const section = new T.Group(),
       c = new Batch()
@@ -341,11 +526,19 @@ function arena() {
       c.box(x + 4.4, 2.76, -EDGE + 0.13, 0.32, 0.49, 0.11, amber, 2)
       if (k % 2 === 0) beacon(c, x, -45, k % 4 === 0 ? 12 : 7, k > 0 ? 1 : -1)
     }
-    for (let k = -6; k <= 6; k++) {
-      c.box(k * 5.7, 0.008, -34.9, 3.2, 0.012, 0.16, 0xe29b63)
-      c.box(10.5, 0.011, k * 5.7, 0.14, 0.012, 3.12, 0x82acc2)
+    // Each district has a distinct skyline and matching gate lights.
+    const band = [0x42efe4, 0xff9457, 0xff6eb8, 0xa2bfff][i]
+    for (const s of [-1, 1]) {
+      const x = s * 15
+      c.shell(ink, [
+        [0, 6, 7, 1, -48, x],
+        [10, 4.5, 6, 1, -48, x],
+        [13, 3.8, 5, 0.76, -48, x + s * 0.7],
+      ])
+      for (let j = 0; j < 4; j++) c.box(x, 5 + j * 1.46, -44.65, 3.72, 0.21, 0.24, band, 2)
+      c.box(x, 10.22, -44.7, 2.22, 4.19, 0.44, slate)
+      for (let n = 0; n <= i; n++) c.box(x + (n - i / 2) * 0.44, 10.26, -44.46, 0.249, 2.19, 0.12, band, 2)
     }
-    c.box(0, 0.006, -35.35, 71, 0.013, 0.15, bright)
     section.add(c.mesh())
     g.add(section)
     edges.push(section)
@@ -362,17 +555,23 @@ function arena() {
     b.cyl(x, h, z, 0.134, 5, ink, 'y', 5)
     b.cyl(x, h + 2.55, z, 0.29, 0.26, amber, 'y', 6, 2)
   }
-  b.ring(3.2, 3.36, 0.017, light)
-  for (let i = 0; i < 16; i++) b.ring(3.52, 3.88, 0.018, bright, (i * Math.PI) / 8, 0.32)
+  for (const s of [-1, 1]) {
+    // The two launch pylons mark the approach to the floating core.
+    const x = s * 6,
+      z = s * 5
+    const h = heightAt(x, z) + 2.7
+    b.cyl(x, h + 0.34, z, 0.89, 0.79, ink, 'y', 8)
+    b.cyl(x, h + 0.78, z, 0.73, 0.14, light, 'y', 8, 2)
+    b.cyl(x, h + 1.48, z, 0.43, 1.33, frame, 'y', 8, 1, 0.33)
+    b.cyl(x, h + 2.18, z, 0.27, 0.35, amber, 'y', 8, 2)
+  }
   for (const [i, o] of BLOCKS.entries()) {
     const m = mapBlock(o, i)
     walls.push(m)
     g.add(m)
-    b.box(o.x, 0.003, o.z, o.w * 2 + 0.97, 0.016, o.d * 2 + 0.97, 0x233456)
-    b.box(o.x + 0.52, 0.001, o.z - 0.42, o.w * 2 + 1.25, 0.011, o.d * 2 + 1.26, 0x303f5e)
   }
   g.add(b.mesh())
-  return { g, walls, edges }
+  return { g, walls, edges, orbital }
 }
 export const powerShapes = [
   'M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z',
@@ -434,7 +633,8 @@ export class Stage {
   }
   initArena(pickups) {
     if (this.arena) return
-    const { g, walls, edges } = arena()
+    const { g, walls, edges, orbital } = arena()
+    this.orbital = orbital
     this.arena = g
     this.walls = walls
     this.edges = edges
@@ -448,7 +648,9 @@ export class Stage {
       const base = c.mesh(),
         icon = new T.Sprite(new T.SpriteMaterial({ map: maps[p.type], transparent: true, depthWrite: false }))
       icon.scale.setScalar(1.95)
-      base.position.set(p.x, 0, p.z)
+      base.position.set(p.x, heightAt(p.x, p.z), p.z)
+      base.rotation.z = Math.atan((heightAt(p.x + 1, p.z) - heightAt(p.x - 1, p.z)) * 0.5)
+      base.rotation.x = -Math.atan((heightAt(p.x, p.z + 1) - heightAt(p.x, p.z - 1)) * 0.5)
       base.add(icon)
       g.add(base)
       return base
@@ -465,7 +667,13 @@ export class Stage {
       this.dust.rotation.y = t * 0.032
       return
     }
+    this.orbital.position.y = 8 + 0.21 * Math.sin(t * 1.44)
+    this.orbital.rotation.y = t * 0.42
+    this.orbital.children[1].rotation.z = t * 1.32
+    this.orbital.children[2].rotation.z = -t * 0.84
     const { x, z } = camera.position
+    // Leave the chase camera a clear view when it passes through the floating rings.
+    this.orbital.visible = Math.hypot(x, z) > 4.6
     const depth = [-z, -x, z, x]
     this.edges.forEach((edge, i) => (edge.visible = depth[i] < EDGE))
     this.items.forEach((base, i) => {
